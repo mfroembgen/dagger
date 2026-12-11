@@ -639,3 +639,26 @@ func TestBuildModuleConfigKeepsOnlyADeclaredInclude(t *testing.T) {
 	require.NoError(t, err)
 	require.NotContains(t, string(out), "include")
 }
+
+func TestApplySchemaOverlayJSONChecksSignature(t *testing.T) {
+	salt := []byte("engine-salt")
+	ctx := core.ContextWithQuery(t.Context(), &core.Query{Server: &transferTestServer{salt: salt}})
+	const encoded = "[]"
+	for name, tc := range map[string]struct {
+		signature string
+		valid     bool
+	}{
+		"valid":   {signature: schemaOverlaySignature(salt, encoded), valid: true},
+		"wrong":   {signature: schemaOverlaySignature([]byte("other-salt"), encoded)},
+		"missing": {signature: ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := applySchemaOverlayJSON(ctx, nil, nil, encoded, tc.signature)
+			if tc.valid {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorContains(t, err, "invalid signature")
+		})
+	}
+}

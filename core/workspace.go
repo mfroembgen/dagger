@@ -145,6 +145,10 @@ type Workspace struct {
 	// config declares, as read when this workspace was loaded. Internal only.
 	moduleClients map[string][]string
 
+	// schemaOverlays maps a local module's path to the schema overlay of its
+	// entry in the config, as read when this workspace was loaded.
+	schemaOverlays map[string][]workspacepkg.SchemaOverlayEntry
+
 	// clientModules are the modules the loading client served beside the
 	// workspace's own, with -m or through the API, when a workspace that holds
 	// its own content was loaded. Artifact discovery depends on them, so they
@@ -584,6 +588,19 @@ func (ws *Workspace) SetModuleClients(clients map[string][]string) {
 	ws.moduleClients = clients
 }
 
+// SchemaOverlay returns the schema overlay that the workspace config gives
+// the local module at modulePath, workspace-root-relative.
+func (ws *Workspace) SchemaOverlay(modulePath string) []workspacepkg.SchemaOverlayEntry {
+	if ws == nil {
+		return nil
+	}
+	return ws.schemaOverlays[modulePath]
+}
+
+func (ws *Workspace) SetSchemaOverlays(overlays map[string][]workspacepkg.SchemaOverlayEntry) {
+	ws.schemaOverlays = overlays
+}
+
 // MountsDir returns the directory tree holding mounted content, keyed by
 // workspace-root-relative mount path, or false when the workspace has no
 // mounts.
@@ -723,6 +740,8 @@ type persistedWorkspacePayload struct {
 	SelectedEnv     string                        `json:"selectedEnv,omitempty"`
 	ModuleClients   map[string][]string           `json:"moduleClients,omitempty"`
 	ClientModules   []WorkspaceClientModule       `json:"clientModules,omitempty"`
+
+	SchemaOverlays map[string][]workspacepkg.SchemaOverlayEntry `json:"schemaOverlays,omitempty"`
 
 	UserConfigKey string `json:"userConfigKey,omitempty"`
 	// UserConfigOverlay is encoded with EncodeUserWorkspaceOverlay, which
@@ -894,6 +913,7 @@ func (ws *Workspace) EncodePersistedObject(ctx context.Context, enc *dagql.Persi
 		HostPath:        ws.hostPath,
 		SelectedEnv:     ws.selectedEnv,
 		ModuleClients:   ws.moduleClients,
+		SchemaOverlays:  ws.schemaOverlays,
 		ClientModules:   ws.clientModules,
 
 		UserConfigKey: ws.userConfigKey,
@@ -984,6 +1004,7 @@ func (*Workspace) DecodePersistedObject(ctx context.Context, dec *dagql.PersistD
 		hostPath:        persisted.HostPath,
 		selectedEnv:     persisted.SelectedEnv,
 		moduleClients:   persisted.ModuleClients,
+		schemaOverlays:  persisted.SchemaOverlays,
 		clientModules:   persisted.ClientModules,
 
 		userConfigKey: persisted.UserConfigKey,

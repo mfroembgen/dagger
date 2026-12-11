@@ -409,6 +409,7 @@ type pendingModule struct {
 	ConfigDefaults     map[string]any
 	DefaultsFromDotEnv bool
 	ArgCustomizations  []*modules.ModuleConfigArgument
+	SchemaOverlay      []workspace.SchemaOverlayEntry
 
 	// If set, load this module's implementation from Ref but resolve
 	// +defaultPath inputs from this source ref instead.
@@ -532,6 +533,7 @@ func workspaceConfigPendingModules(
 			DisableFindUp:      true,
 			ConfigDefaults:     entry.Settings,
 			DefaultsFromDotEnv: cfg.DefaultsFromDotEnv,
+			SchemaOverlay:      entry.SchemaOverlay,
 			legacyFieldPolicy:  legacyWorkspaceFieldPolicyRejectAsWorkspace,
 		}
 
@@ -826,6 +828,9 @@ func (srv *Server) detectAndLoadWorkspaceWithRootfs(
 	// overlay can still supply a source the base entry leaves out.
 	if configErr == nil {
 		configErr = workspace.ValidateEffectiveConfig(wsConfig)
+	}
+	if configErr == nil {
+		coreWS.SetSchemaOverlays(workspace.LocalModuleSchemaOverlays(wsConfig, filepath.Dir(ws.ConfigFile)))
 	}
 	if configErr != nil && client.autoLoadWorkspaceModules() {
 		return configErr
@@ -2129,7 +2134,8 @@ func mainNominationIdentity(load moduleLoadRequest, resolved resolvedModuleLoad)
 	mod := load.mod
 	// The name override is the one asModule arg that must not affect the key.
 	mod.Name = ""
-	args, err := asModuleArgsForPendingModule(mod)
+	// The overlay, not its signature, tells entries apart.
+	args, err := asModuleArgsForPendingModule(mod, nil)
 	if err != nil {
 		return "", false
 	}
@@ -2314,7 +2320,7 @@ func (srv *Server) resolveModuleSourceAsModule(
 		mod.DefaultPathContextSourcePin = ""
 	}
 
-	asModuleArgs, err := asModuleArgsForPendingModule(mod)
+	asModuleArgs, err := asModuleArgsForPendingModule(mod, srv.SecretSalt())
 	if err != nil {
 		return dagql.ObjectResult[*core.Module]{}, err
 	}
@@ -2367,7 +2373,7 @@ func gitWorkspaceModuleSource(
 	return src, nil
 }
 
-func asModuleArgsForPendingModule(mod pendingModule) ([]dagql.NamedInput, error) {
+func asModuleArgsForPendingModule(mod pendingModule, salt []byte) ([]dagql.NamedInput, error) {
 	// Delegates to the shared builder so the workspace main path and the
 	// dependency-graph toolchain load path (loadDependencyModules) produce a
 	// byte-identical AsModuleVariantDigest salt for the same logical module.
@@ -2383,7 +2389,11 @@ func asModuleArgsForPendingModule(mod pendingModule) ([]dagql.NamedInput, error)
 	if err != nil {
 		return nil, fmt.Errorf("build asModule args for %q: %w", mod.Ref, err)
 	}
-	return args, nil
+	overlayArgs, err := schema.SchemaOverlayAsModuleArgs(salt, mod.SchemaOverlay)
+	if err != nil {
+		return nil, fmt.Errorf("build asModule args for %q: %w", mod.Ref, err)
+	}
+	return append(args, overlayArgs...), nil
 }
 
 // withLegacyCallerEnvDefaults returns src with the caller's legacy .env, in

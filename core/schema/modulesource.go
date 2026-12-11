@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -4682,6 +4685,16 @@ type moduleSourceAsModuleArgs struct {
 	// also load .env defaults for args not found in WorkspaceConfig.
 	LegacyDefaultsFromDotEnv bool `internal:"true" default:"false"`
 
+	// SchemaOverlayJSON is a JSON-encoded []workspace.SchemaOverlayEntry: the
+	// [[modules.<name>.schema-overlay]] entries of the workspace that installs
+	// the module.
+	SchemaOverlayJSON string `internal:"true" default:""`
+
+	// SchemaOverlaySignature signs SchemaOverlayJSON with the engine's secret
+	// salt: an overlay reads the main client's secrets and files, so a recipe
+	// that a client forges with an overlay of its own must not load.
+	SchemaOverlaySignature string `internal:"true" default:""`
+
 	// DefaultPathContextSourceRef, when set, loads implementation code from
 	// the receiver but resolves +defaultPath inputs from this source ref.
 	DefaultPathContextSourceRef string `internal:"true" default:""`
@@ -4824,7 +4837,7 @@ func (s *moduleSourceSchema) moduleSourceAsModule(
 	}
 	// Keep the per-session content cache distinct for module variants produced
 	// from the same source with different internal asModule options.
-	mod.AsModuleVariantDigest = hashutil.HashStrings(
+	mod.AsModuleVariantDigest = withSchemaOverlayVariant(hashutil.HashStrings(
 		"asModuleVariant",
 		defaultPathContextSourceVariant,
 		fmt.Sprintf("%t", args.ForceDefaultFunctionCaching),
@@ -4833,7 +4846,7 @@ func (s *moduleSourceSchema) moduleSourceAsModule(
 		args.LegacyWorkspaceConfigJSON,
 		fmt.Sprintf("%t", args.LegacyDefaultsFromDotEnv),
 		args.LegacyArgCustomizationsJSON,
-	).String()
+	).String(), args.SchemaOverlayJSON)
 
 	// Apply legacy settings that must be set before Install runs.
 	if args.LegacyNameOverride != "" {
@@ -4863,6 +4876,10 @@ func (s *moduleSourceSchema) moduleSourceAsModule(
 		if err != nil {
 			return inst, err
 		}
+	}
+
+	if err := applySchemaOverlayJSON(ctx, dag, mod, args.SchemaOverlayJSON, args.SchemaOverlaySignature); err != nil {
+		return inst, err
 	}
 
 	// Apply legacy arg customizations and workspace defaults after type defs
@@ -5027,6 +5044,59 @@ func BuildLegacyAsModuleArgs(
 		})
 	}
 	return args, nil
+}
+
+// SchemaOverlayAsModuleArgs returns the asModule args that apply a
+// workspace's schema overlay to the module it installs.
+func SchemaOverlayAsModuleArgs(salt []byte, entries []workspace.SchemaOverlayEntry) ([]dagql.NamedInput, error) {
+	if len(entries) == 0 {
+		return nil, nil
+	}
+	encoded, err := json.Marshal(entries)
+	if err != nil {
+		return nil, fmt.Errorf("encoding schema overlay: %w", err)
+	}
+	return []dagql.NamedInput{
+		{Name: "schemaOverlayJson", Value: dagql.String(encoded)},
+		{Name: "schemaOverlaySignature", Value: dagql.String(schemaOverlaySignature(salt, string(encoded)))},
+	}, nil
+}
+
+// withSchemaOverlayVariant salts a module variant's digest with its schema
+// overlay, if it has one, so that a module without one keeps its digest.
+func withSchemaOverlayVariant(variant, encoded string) string {
+	if encoded == "" {
+		return variant
+	}
+	return hashutil.HashStrings(variant, encoded).String()
+}
+
+func schemaOverlaySignature(salt []byte, encoded string) string {
+	mac := hmac.New(sha256.New, salt)
+	mac.Write([]byte(encoded))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+// applySchemaOverlayJSON applies to mod the schema overlay that
+// SchemaOverlayAsModuleArgs encoded.
+func applySchemaOverlayJSON(ctx context.Context, dag *dagql.Server, mod *core.Module, encoded, signature string) error {
+	if encoded == "" {
+		return nil
+	}
+	query, err := core.CurrentQuery(ctx)
+	if err != nil {
+		return err
+	}
+	if !hmac.Equal([]byte(signature), []byte(schemaOverlaySignature(query.SecretSalt(), encoded))) {
+		return errors.New("schema overlay: invalid signature")
+	}
+	var entries []workspace.SchemaOverlayEntry
+	dec := json.NewDecoder(strings.NewReader(encoded))
+	dec.UseNumber()
+	if err := dec.Decode(&entries); err != nil {
+		return fmt.Errorf("decoding schema overlay: %w", err)
+	}
+	return mod.ApplySchemaOverlay(ctx, dag, entries)
 }
 
 // loadDependencyModules loads src's dependencies as modules, into the

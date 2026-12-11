@@ -114,6 +114,11 @@ func (ws *Workspace) ContentIdentity(ctx context.Context) (_ digest.Digest, ok b
 			return "", false, err
 		}
 	}
+	if len(ws.schemaOverlays) > 0 {
+		if err := addJSON("schemaOverlays", ws.schemaOverlays); err != nil {
+			return "", false, err
+		}
+	}
 	// The overlay's own encoding keeps setting values' types and sorts keys.
 	userConfigOverlay, err := workspacepkg.EncodeUserWorkspaceOverlay(ws.userConfigOverlay)
 	if err != nil {

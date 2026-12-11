@@ -159,7 +159,7 @@ func TestWorkspaceContentIdentityCoversEveryField(t *testing.T) {
 		"source": true, "rootfs": true, "mounts": true, "mountPoints": true,
 		"compatWorkspace": true, "userConfigKey": true, "userConfigOverlay": true,
 		"selectedEnv": true, "moduleClients": true, "clientModules": true,
-		"Address": true, "Cwd": true, "ConfigFile": true, "LockFile": true,
+		"schemaOverlays": true, "Address": true, "Cwd": true, "ConfigFile": true, "LockFile": true,
 	}
 	// The client route says where host operations go, not what the
 	// workspace holds.
